@@ -2,6 +2,8 @@
 
 [![Deploy with Clawnify](https://app.clawnify.com/deploy-button.svg)](https://app.clawnify.com/deploy?repo=clawnify/OpenDocs)
 
+Part of the [Clawnify v1 library](https://www.clawnify.com/v1/internal-wiki?utm_source=github&utm_medium=readme&utm_campaign=OpenDocs): working internal apps you add to your workspace and adapt to your business.
+
 An open-source Notion alternative with nested pages, block-based editing, and slash commands. Built with **Preact + Hono + SQLite**. Deploys to Cloudflare Workers via [Clawnify](https://clawnify.com).
 
 ## Features
