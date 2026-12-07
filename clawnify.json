@@ -5,6 +5,7 @@
   "app": {
     "framework": "preact+hono",
     "database": true,
-    "storage": false
+    "storage": true,
+    "credentials": ["notion"]
   }
 }

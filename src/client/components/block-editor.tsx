@@ -293,6 +293,90 @@ function BlockItem({
     );
   }
 
+  if (block.type === "image") {
+    let alt = "";
+    try {
+      alt = (JSON.parse(block.metadata || "{}") as { alt?: string }).alt ?? "";
+    } catch {
+      // ignore
+    }
+    return (
+      <div
+        ref={registerRef}
+        class={`block-wrapper ${isDragging ? "dragging" : ""} ${isDragOver ? "drag-over" : ""}`}
+        onDragOver={(e) => onDragOver(e as DragEvent, index)}
+        onDrop={() => onDrop(index)}
+      >
+        <div class="block-controls">
+          <button class="block-handle" draggable onDragStart={() => onDragStart(index)} onDragEnd={onDragEnd}>
+            <GripVertical size={14} />
+          </button>
+          <button class="block-add-btn" onClick={onAdd}><Plus size={14} /></button>
+        </div>
+        <div class="block block-image">
+          <img src={block.content} alt={alt || "Imported image"} style={{ maxWidth: "100%", borderRadius: "6px" }} />
+          {alt && <div style={{ fontSize: "12px", opacity: 0.65, marginTop: "4px" }}>{alt}</div>}
+        </div>
+        <button class="block-delete-btn" onClick={onDelete}><Trash2 size={12} /></button>
+      </div>
+    );
+  }
+
+  if (block.type === "table") {
+    const lines = block.content.split("\n").filter((l) => l.trim().startsWith("|"));
+    const parseRow = (line: string) =>
+      line
+        .trim()
+        .replace(/^\|/, "")
+        .replace(/\|$/, "")
+        .split(/(?<!\\)\|/)
+        .map((c) => c.replace(/\\\|/g, "|").trim());
+    const header = lines[0] ? parseRow(lines[0]) : [];
+    const body = lines.slice(2).map(parseRow);
+    return (
+      <div
+        ref={registerRef}
+        class={`block-wrapper ${isDragging ? "dragging" : ""} ${isDragOver ? "drag-over" : ""}`}
+        onDragOver={(e) => onDragOver(e as DragEvent, index)}
+        onDrop={() => onDrop(index)}
+      >
+        <div class="block-controls">
+          <button class="block-handle" draggable onDragStart={() => onDragStart(index)} onDragEnd={onDragEnd}>
+            <GripVertical size={14} />
+          </button>
+          <button class="block-add-btn" onClick={onAdd}><Plus size={14} /></button>
+        </div>
+        <div class="block block-table" style={{ overflowX: "auto", width: "100%" }}>
+          <table style={{ borderCollapse: "collapse", width: "100%", fontSize: "14px" }}>
+            {header.length > 0 && (
+              <thead>
+                <tr>
+                  {header.map((cell, ci) => (
+                    <th key={ci} style={{ border: "1px solid var(--border, #e5e7eb)", padding: "6px 10px", textAlign: "left", background: "var(--bg-subtle, rgba(0,0,0,0.03))" }}>
+                      {cell}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+            )}
+            <tbody>
+              {body.map((row, ri) => (
+                <tr key={ri}>
+                  {row.map((cell, ci) => (
+                    <td key={ci} style={{ border: "1px solid var(--border, #e5e7eb)", padding: "6px 10px" }}>
+                      {cell}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <button class="block-delete-btn" onClick={onDelete}><Trash2 size={12} /></button>
+      </div>
+    );
+  }
+
   const blockClass = `block block-${block.type}`;
   const placeholder = block.type === "paragraph" ? "Type '/' for commands..." :
     block.type.startsWith("heading") ? `Heading ${block.type.slice(-1)}` :

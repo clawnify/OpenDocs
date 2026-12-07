@@ -1,7 +1,21 @@
 import { createApp, createRoute, z } from "@clawnify/app";
 import { query, get, run } from "./db.js";
+import {
+  fetchNotionPageForOpenDocs,
+  listNotionPagesApi,
+  resolveOpenDocsNotionClient,
+  type AssetUploader,
+  type CredentialBindingLike,
+  type ImportedPage,
+} from "./notion-import.js";
 
-type Env = { Bindings: { DB: D1Database } };
+type Env = {
+  Bindings: {
+    DB: D1Database;
+    UPLOADS?: R2Bucket;
+    CREDENTIALS?: CredentialBindingLike;
+  };
+};
 
 const app = createApp<Env>({
   title: "OpenDocs API",
@@ -508,6 +522,197 @@ app.openapi(deleteBlock, async (c) => {
   const result = await run("DELETE FROM blocks WHERE id = ?", [id]);
   if (result.changes === 0) return c.json({ error: "Block not found" }, 404);
   return c.json({ ok: true }, 200);
+});
+
+// ── Assets (R2) ───────────────────────────────────────────────────
+
+const ALLOWED_IMAGE_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/avif",
+]);
+const MAX_ASSET_BYTES = 15 * 1024 * 1024;
+
+app.get("/api/assets/:key", async (c) => {
+  const bucket = c.env.UPLOADS;
+  if (!bucket) return c.json({ error: "Storage not configured" }, 503);
+  const key = c.req.param("key");
+  const obj = await bucket.get(key);
+  if (!obj) return c.json({ error: "Asset not found" }, 404);
+  const headers = new Headers();
+  obj.writeHttpMetadata(headers);
+  headers.set("Cache-Control", "public, max-age=31536000, immutable");
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Content-Security-Policy", "sandbox");
+  const ct = (headers.get("content-type") || "").toLowerCase();
+  if (ct.includes("svg") || ct.includes("html")) {
+    headers.set("Content-Disposition", "attachment");
+  }
+  return new Response(obj.body, { headers });
+});
+
+app.post("/api/assets", async (c) => {
+  const bucket = c.env.UPLOADS;
+  if (!bucket) return c.json({ error: "Storage not configured" }, 503);
+  const form = await c.req.formData().catch(() => null);
+  const file = form?.get("file");
+  if (!file || typeof file === "string") {
+    return c.json({ error: "Missing image file" }, 400);
+  }
+  const ct = (file.type || "").split(";")[0].trim().toLowerCase();
+  if (!ALLOWED_IMAGE_TYPES.has(ct)) {
+    return c.json({ error: "Unsupported image type" }, 400);
+  }
+  if (file.size > MAX_ASSET_BYTES) {
+    return c.json({ error: "Image exceeds 15 MB limit" }, 413);
+  }
+  const url = await makeUploader(bucket)(
+    file.name || "image.png",
+    new Uint8Array(await file.arrayBuffer()),
+    ct,
+  );
+  if (!url) return c.json({ error: "Failed to store asset" }, 500);
+  return c.json({ url }, 201);
+});
+
+// ── Notion Import ─────────────────────────────────────────────────
+
+function makeUploader(bucket: R2Bucket | undefined): AssetUploader {
+  return async (filename, bytes, contentType) => {
+    if (!bucket) return null;
+    const ct = contentType.split(";")[0].trim().toLowerCase();
+    if (!ALLOWED_IMAGE_TYPES.has(ct)) return null;
+    const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-80);
+    const key = `${crypto.randomUUID().slice(0, 12)}-${safeName}`;
+    await bucket.put(key, bytes, { httpMetadata: { contentType: ct } });
+    return `/api/assets/${encodeURIComponent(key)}`;
+  };
+}
+
+async function insertImportedPages(
+  db: D1Database,
+  pages: ImportedPage[],
+  existingIdMap?: Record<string, string>,
+): Promise<{
+  pagesCreated: number;
+  blocksCreated: number;
+  firstPageId: string | null;
+  idMap: Record<string, string>;
+}> {
+  const idMap: Record<string, string> = { ...(existingIdMap ?? {}) };
+  let pagesCreated = 0;
+  let blocksCreated = 0;
+  let firstPageId: string | null = null;
+
+  const stmts: D1PreparedStatement[] = [];
+  const flush = async () => {
+    if (stmts.length === 0) return;
+    await db.batch(stmts.splice(0, stmts.length));
+  };
+
+  for (let pIdx = 0; pIdx < pages.length; pIdx++) {
+    const page = pages[pIdx];
+    const newId = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+    const parentId = page.parentTempId ? (idMap[page.parentTempId] ?? null) : null;
+
+    stmts.push(
+      db
+        .prepare("INSERT INTO pages (id, parent_id, title, icon, position) VALUES (?, ?, ?, ?, ?)")
+        .bind(newId, parentId, page.title || "Untitled", page.icon ?? null, pIdx),
+    );
+    idMap[page.tempId] = newId;
+    if (!firstPageId) firstPageId = newId;
+    pagesCreated++;
+
+    for (let idx = 0; idx < page.blocks.length; idx++) {
+      const b = page.blocks[idx];
+      const blockId = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+      stmts.push(
+        db
+          .prepare(
+            "INSERT INTO blocks (id, page_id, type, content, metadata, position) VALUES (?, ?, ?, ?, ?, ?)",
+          )
+          .bind(blockId, newId, b.type, b.content, JSON.stringify(b.metadata ?? {}), idx),
+      );
+      blocksCreated++;
+      if (stmts.length >= 50) await flush();
+    }
+    if (stmts.length >= 50) await flush();
+  }
+  await flush();
+
+  return { pagesCreated, blocksCreated, firstPageId, idMap };
+}
+
+// Batched page insert for client-side parsed Notion ZIP exports.
+app.post("/api/import/notion/pages", async (c) => {
+  try {
+    const body = (await c.req.json().catch(() => null)) as {
+      pages?: ImportedPage[];
+      idMap?: Record<string, string>;
+    } | null;
+    if (!body || !Array.isArray(body.pages) || body.pages.length === 0) {
+      return c.json({ error: "Provide a non-empty pages array" }, 400);
+    }
+    const result = await insertImportedPages(c.env.DB, body.pages.slice(0, 25), body.idMap);
+    return c.json({ ok: true, ...result }, 200);
+  } catch (err: unknown) {
+    return c.json({ error: (err as Error).message || "Failed to import pages" }, 500);
+  }
+});
+
+app.post("/api/import/notion/api/list", async (c) => {
+  try {
+    const body = (await c.req.json().catch(() => ({}))) as { token?: string; query?: string };
+    const resolved = await resolveOpenDocsNotionClient({
+      explicitToken: body.token,
+      credentials: c.env.CREDENTIALS,
+      orgId: c.req.header("x-clawnify-org-id") ?? null,
+    });
+    if (!resolved) {
+      return c.json({ connected: false, source: null, pages: [] }, 200);
+    }
+    const pages = await listNotionPagesApi(resolved.client, body.query);
+    return c.json({ connected: true, source: resolved.source, pages }, 200);
+  } catch (err: unknown) {
+    return c.json({ error: (err as Error).message || "Failed to list Notion pages" }, 502);
+  }
+});
+
+app.post("/api/import/notion/api/import", async (c) => {
+  try {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      token?: string;
+      pageIds?: string[];
+      idMap?: Record<string, string>;
+    };
+    const resolved = await resolveOpenDocsNotionClient({
+      explicitToken: body.token,
+      credentials: c.env.CREDENTIALS,
+      orgId: c.req.header("x-clawnify-org-id") ?? null,
+    });
+    const pageIds = Array.isArray(body.pageIds) ? body.pageIds.slice(0, 5) : [];
+    if (!resolved) {
+      return c.json({ error: "Connect Notion in Clawnify Settings or provide an integration token" }, 400);
+    }
+    if (pageIds.length === 0) {
+      return c.json({ error: "Provide at least one pageId" }, 400);
+    }
+    const uploader = makeUploader(c.env.UPLOADS);
+    const pages: ImportedPage[] = [];
+    let imagesUploaded = 0;
+    for (const id of pageIds) {
+      const res = await fetchNotionPageForOpenDocs(resolved.client, id, uploader);
+      pages.push(res.page);
+      imagesUploaded += res.imagesUploaded;
+    }
+    const result = await insertImportedPages(c.env.DB, pages, body.idMap);
+    return c.json({ ok: true, ...result, imagesUploaded }, 200);
+  } catch (err: unknown) {
+    return c.json({ error: (err as Error).message || "Failed to import Notion pages" }, 502);
+  }
 });
 
 export default app;

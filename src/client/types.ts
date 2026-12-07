@@ -22,7 +22,9 @@ export type BlockType =
   | "code"
   | "quote"
   | "callout"
-  | "divider";
+  | "divider"
+  | "image"
+  | "table";
 
 export interface Block {
   id: string;

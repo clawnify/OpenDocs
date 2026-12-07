@@ -2,7 +2,8 @@ import { AppNav } from "@clawnify/app/client";
 import { useState, useMemo } from "preact/hooks";
 import { useDocsContext } from "../context";
 import type { Page, PageTreeNode } from "../types";
-import { ChevronRight, Plus, Trash2, MoreHorizontal, Star, FileText, Search } from "lucide-preact";
+import { ChevronRight, Plus, Trash2, MoreHorizontal, Star, FileText, Search, Upload } from "lucide-preact";
+import { ImportModal } from "./import-modal";
 
 function buildTree(pages: Page[], expandedIds: Set<string>): PageTreeNode[] {
   const map = new Map<string | null, Page[]>();
@@ -27,10 +28,11 @@ function buildTree(pages: Page[], expandedIds: Set<string>): PageTreeNode[] {
 }
 
 export function Sidebar() {
-  const { pages, activePage, navigate, createPage, deletePage, updatePage } = useDocsContext();
+  const { pages, activePage, navigate, fetchPages, createPage, deletePage, updatePage } = useDocsContext();
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const [importOpen, setImportOpen] = useState(false);
 
   const tree = useMemo(() => buildTree(pages, expandedIds), [pages, expandedIds]);
 
@@ -155,7 +157,39 @@ export function Sidebar() {
           </div>
         )}
       </div>
+      <div style={{ marginTop: "auto", padding: "10px 12px", borderTop: "1px solid var(--border, rgba(128,128,128,0.18))" }}>
+        <button
+          type="button"
+          onClick={() => setImportOpen(true)}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "8px",
+            width: "100%",
+            padding: "7px 10px",
+            borderRadius: "6px",
+            border: "1px solid var(--border, rgba(128,128,128,0.25))",
+            background: "transparent",
+            color: "inherit",
+            fontSize: "13px",
+            cursor: "pointer",
+          }}
+        >
+          <Upload size={14} />
+          <span>Import from Notion</span>
+        </button>
+      </div>
       {nav.card && <div style={{ padding: "0 10px 10px" }}>{nav.card}</div>}
+
+      {importOpen && (
+        <ImportModal
+          onClose={() => setImportOpen(false)}
+          onImported={async (firstPageId) => {
+            await fetchPages();
+            if (firstPageId) navigate(`/page/${firstPageId}`);
+          }}
+        />
+      )}
     </aside>
     )} />;
 }
