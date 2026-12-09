@@ -1,0 +1,107 @@
+{
+  "shots": [
+    {
+      "name": "onboarding",
+      "caption": "Each page holds its own notes and lists, like this client onboarding checklist.",
+      "path": "/page/client-onboarding",
+      "steps": []
+    },
+    {
+      "name": "block-types",
+      "caption": "Type / on any line to choose what it becomes: text, a heading, a list and more.",
+      "path": "/page/weekly-notes",
+      "steps": [
+        {
+          "click": {
+            "selector": ".block-add-btn",
+            "within": {
+              "text": "The welcome kit is ready",
+              "closest": ".block-wrapper"
+            }
+          },
+          "motion": false
+        },
+        {
+          "type": {
+            "into": {
+              "selector": "div.block-content[contenteditable]:empty"
+            },
+            "text": "/"
+          }
+        }
+      ]
+    },
+    {
+      "name": "new-page",
+      "caption": "Start a blank page in one click; it joins the page list on the left.",
+      "steps": [
+        {
+          "click": {
+            "selector": "[title=\"New page\"]"
+          },
+          "motion": false,
+          "seconds": 2
+        }
+      ]
+    },
+    {
+      "name": "todo-video",
+      "caption": "Add a line under the weekly notes, turn it into a to-do with /, write it and tick it off.",
+      "alt": "A recording of the Weekly notes page: the cursor adds a line, types / to open the block types, scrolls to To-do and picks it, types 'Collect feedback from the team' and ticks the box, which strikes the item through.",
+      "video": true,
+      "path": "/page/weekly-notes",
+      "steps": [
+        {
+          "click": {
+            "selector": ".block-add-btn",
+            "within": {
+              "text": "The welcome kit is ready",
+              "closest": ".block-wrapper"
+            }
+          },
+          "seconds": 1
+        },
+        {
+          "type": {
+            "into": {
+              "selector": "div.block-content[contenteditable]:empty"
+            },
+            "text": "/"
+          },
+          "seconds": 1
+        },
+        {
+          "scroll": {
+            "over": {
+              "x": 700,
+              "y": 450
+            },
+            "by": 200
+          },
+          "seconds": 1
+        },
+        {
+          "click": {
+            "text": "Checkbox item"
+          },
+          "seconds": 1
+        },
+        {
+          "type": {
+            "into": {
+              "selector": "[data-placeholder=\"To-do...\"]"
+            },
+            "text": "Collect feedback from the team"
+          },
+          "seconds": 1
+        },
+        {
+          "click": {
+            "selector": "input[type=checkbox]"
+          },
+          "seconds": 3
+        }
+      ]
+    }
+  ]
+}
